@@ -1,0 +1,19 @@
+# Origem dos inputs (fora do git). A pasta local é DESDOBRADOR_INPUTS (padrão ./inputs);
+# `tools/sync_drive.sh` baixa os arquivos listados abaixo para inputs/drive/<pasta>/.
+drive:
+  raiz:
+    nome: tumelero
+    id: 1vvSMYIzWST1_Awg-kE1dPfAaWAevWq65
+    url: https://drive.google.com/drive/folders/1vvSMYIzWST1_Awg-kE1dPfAaWAevWq65
+    atualizado_em: 2026-11-23
+  substitui:
+    - { nome: "Imputs.", id: 17byLGlFYp5hlyC18o_PQgkl8i1ZUZkDC }   # pasta anterior (KV Gemini)
+  pastas:
+    verao:
+      nome: Verão
+      id: 1D0vc5Z4k9BdY6S5ynmWyNNO-WS5bJaCg
+      campanha: verao-2026
+      arquivos:
+        - { id: 1yL_lnHNjkidRkOLvFH17ht4JCFEV3JXY, nome: "kv_verão 1.psd",  bytes: 224066457 }
+        - { id: 14meV1X7CAlSFULBzM1_6CZE53DWfyosQ, nome: "kv verão_02.psd", bytes: 349437375 }
+        - { id: 1MpJhN7BaiyclXR39o-0Tdbinv8PQkivk, nome: "kv 03.psd",       bytes: 32621380 }

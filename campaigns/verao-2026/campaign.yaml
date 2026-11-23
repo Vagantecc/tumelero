@@ -49,7 +49,38 @@ regras_composicao:
     lockup: livre                  # VERÃO pode avançar sobre a foto (cliente, 19/11)
     foto_origem: assets/foto_cena_expandida_adobe.png   # cena expandida para 4,7:1 com Adobe Generative Expand
     confirmado: false
+# Pasta de origem atualizada em 23/11 (config/fontes.yaml → Drive "tumelero/Verão").
+# Três linhas criativas, cada uma com pranchetas H / V / ultra-horizontal (= peças-diretriz).
+kvs:
+  - arquivo: "drive/verao/kv_verão 1.psd"
+    linha: verao-cortador
+    titulo: VERÃO
+    conceito: "Dias de sol, casa renovada e muitas ofertas."
+    pranchetas:
+      - { nome: Prancheta 1, w: 4000, h: 2250, uso: horizontal 16:9 }
+      - { nome: Prancheta 1 copiar 2, w: 2250, h: 4000, uso: vertical 9:16 }
+      - { nome: Prancheta 1 copiar, w: 4000, h: 700, uso: ultra-horizontal 5,7:1 }
+  - arquivo: "drive/verao/kv verão_02.psd"
+    linha: verao-de-ofertas
+    titulo: VERÃO DE OFERTAS
+    conceito: "A estação perfeita pra cuidar da tua casa com economia."
+    pranchetas:
+      - { nome: Prancheta 1, w: 1920, h: 1080, uso: horizontal 16:9 }
+      - { nome: Prancheta 1 (2ª), w: 1080, h: 1920, uso: vertical 9:16 }
+      - { nome: Prancheta 1 copiar 3, w: 1920, h: 336, uso: ultra-horizontal 5,7:1 }
+      - { nome: Prancheta 1 copiar, w: 1920, h: 1080, uso: "assets: lettering H e compacto" }
+      - { nome: Prancheta 1 copiar 4, w: 1920, h: 1080, uso: "assets: fundo raios + onda" }
+      - { nome: Prancheta 1 copiar 2, w: 1920, h: 1080, uso: "assets: 8 poses do mascote" }
+  - arquivo: "drive/verao/kv 03.psd"
+    linha: verao-imperdivel
+    titulo: VERÃO IMPERDÍVEL
+    conceito: "Uma estação cheia de ofertas pra renovar tua casa."
+    pranchetas:
+      - { nome: Prancheta 1, w: 1920, h: 1080, uso: horizontal 16:9 }
+      - { nome: Prancheta 1 copiar 2, w: 1080, h: 1920, uso: vertical 9:16 }
+      - { nome: Prancheta 1 copiar, w: 1920, h: 300, uso: ultra-horizontal 6,4:1 }
 pendencias:
+  - "Escolher a linha criativa (verao-cortador, verao-de-ofertas ou verao-imperdivel) — o mapeamento de papéis acima ainda é do KV antigo (Gemini)"
   - Lettering vertical inexistente (necessário para triedro, big tower, pedágio, parallax mobile)
   - "Foto única — separar mascote/cortador do cenário (recorte) para reposicionar nos formatos extremos"
   - CTA e ofertas/produtos/selos não constam no KV

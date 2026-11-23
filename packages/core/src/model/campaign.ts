@@ -56,6 +56,18 @@ export const Campaign = z
         }),
       )
       .default([]),
+    /** KVs-fonte da campanha (linhas criativas), com as pranchetas que servem de diretriz */
+    kvs: z
+      .array(
+        z.object({
+          arquivo: z.string(),
+          linha: z.string(),
+          titulo: z.string().optional(),
+          conceito: z.string().optional(),
+          pranchetas: z.array(z.object({ nome: z.string(), w: z.number().positive(), h: z.number().positive(), uso: z.string() })).default([]),
+        }),
+      )
+      .default([]),
     pendencias: z.array(z.string()).default([]),
   })
   .superRefine((c, ctx) => {
