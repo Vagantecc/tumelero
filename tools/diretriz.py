@@ -1,0 +1,156 @@
+# Extrai as peças-diretriz de um PSD aprovado: cada prancheta vira uma diretriz com os
+# elementos classificados por papel (fundo, faixa, imagem, lettering, logo, texto, apoio),
+# com caminho de layer (para o Photoshop duplicar o layer editável) e bbox relativo.
+# Também salva um PNG por elemento, só para a prévia gerada fora do Photoshop.
+#
+# Uso: python3 tools/diretriz.py <arquivo.psd> <campanha> <linha>
+# Saída: campaigns/<campanha>/_diretriz/<linha>/diretriz.json (+ PNGs dos elementos)
+import json, os, re, sys
+from psd_tools import PSDImage
+from PIL import Image
+
+psd_path, slug, linha = sys.argv[1], sys.argv[2], sys.argv[3]
+root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+out = os.path.join(root, 'campaigns', slug, '_diretriz', linha)
+os.makedirs(out, exist_ok=True)
+psd = PSDImage.open(psd_path)
+
+
+def area(b):
+    return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+
+def inter(a, b):
+    return area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
+
+
+def leaves(layer):
+    if layer.is_group():
+        for c in layer:
+            if c.visible:
+                yield from leaves(c)
+    else:
+        yield layer
+
+
+def render(layer, ab_bbox):
+    """PNG do elemento na resolução da prancheta. Simula MULTIPLY (sombra) e SCREEN (brilho),
+    que sobre fundo transparente sairiam brancos/pretos na composição isolada."""
+    W, H = ab_bbox[2] - ab_bbox[0], ab_bbox[3] - ab_bbox[1]
+    canvas = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    for lf in leaves(layer):
+        try:
+            im = lf.composite()
+        except Exception:
+            continue
+        if im is None:
+            continue
+        im = im.convert('RGBA')
+        mode = str(lf.blend_mode).split('.')[-1]
+        if mode == 'MULTIPLY':
+            r, g, b, a = im.split()
+            lum = Image.merge('RGB', (r, g, b)).convert('L')
+            alpha = Image.eval(lum, lambda v: 255 - v)
+            alpha = Image.composite(alpha, Image.new('L', im.size, 0), a)
+            im = Image.merge('RGBA', (*Image.new('RGB', im.size, (0, 0, 0)).split(), alpha))
+        elif mode == 'SCREEN':
+            r, g, b, a = im.split()
+            alpha = Image.merge('RGB', (r, g, b)).convert('L')
+            alpha = Image.composite(alpha, Image.new('L', im.size, 0), a)
+            im = Image.merge('RGBA', (r, g, b, alpha))
+        if lf.opacity < 255:
+            im.putalpha(im.getchannel('A').point(lambda v: v * lf.opacity // 255))
+        x, y = lf.bbox[0] - ab_bbox[0], lf.bbox[1] - ab_bbox[1]
+        layer_canvas = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        layer_canvas.paste(im, (x, y), im)
+        canvas = Image.alpha_composite(canvas, layer_canvas)
+    return canvas
+
+
+def is_bg_group(g):
+    return all(l.kind in ('pixel', 'solidcolorfill', 'shape', 'gradientfill') for l in leaves(g))
+
+
+def elements(container, ab, path):
+    """Unidades de layout: desce em grupos 'envelope' grandes; mantém grupos pequenos inteiros."""
+    A = area(ab.bbox)
+    for i, l in enumerate(container):
+        p = path + [i]
+        if not l.visible or area(l.bbox) == 0:
+            continue
+        a = inter(l.bbox, ab.bbox) / A
+        if l.is_group() and not is_bg_group(l) and a > 0.4 and len(list(l)) > 1:
+            yield from elements(l, ab, p)
+        else:
+            yield l, p
+
+
+def classify(l, ab):
+    W, H = ab.width, ab.height
+    b = l.bbox
+    vis = (max(b[0], ab.bbox[0]), max(b[1], ab.bbox[1]), min(b[2], ab.bbox[2]), min(b[3], ab.bbox[3]))
+    w, h = vis[2] - vis[0], vis[3] - vis[1]
+    a = area(vis) / (W * H)
+    asp = w / max(h, 1)
+    kinds = {lf.kind for lf in leaves(l)}
+    names = ' '.join(lf.name for lf in leaves(l)).lower()
+    if l.kind == 'type':
+        return 'texto'
+    if a >= 0.85 or (l.is_group() and is_bg_group(l) and a > 0.5):
+        return 'fundo'
+    if w >= 0.95 * W and h <= 0.6 * H:
+        return 'faixa'
+    if kinds <= {'shape', 'solidcolorfill', 'gradientfill'} and a >= 0.15:
+        return 'faixa'
+    if 5 <= asp <= 9 and a < 0.05 and 'smartobject' in kinds:
+        return 'logo'
+    if 'vetor' in names or 'vector' in names or 'wordmark' in names:
+        return 'lettering'
+    if a >= 0.15:
+        return 'imagem'
+    return 'apoio'
+
+
+result = {'arquivo': os.path.basename(psd_path), 'linha': linha, 'pranchetas': []}
+for ai, ab in enumerate(psd):
+    if ab.kind != 'artboard' or not ab.visible:
+        continue
+    W, H = ab.width, ab.height
+    els = []
+    for l, p in elements(ab, ab, [ai]):
+        role = classify(l, ab)
+        b = l.bbox
+        els.append({'papel': role, 'nome': l.name, 'tipo': l.kind, 'caminho': p,
+                    'bbox': [(b[0] - ab.left) / W, (b[1] - ab.top) / H, (b[2] - ab.left) / W, (b[3] - ab.top) / H],
+                    'blend': str(l.blend_mode).split('.')[-1]})
+    # lettering: o maior vetor; os outros vetores viram apoio
+    lets = [e for e in els if e['papel'] == 'lettering']
+    if lets:
+        main = max(lets, key=lambda e: (e['bbox'][2] - e['bbox'][0]) * (e['bbox'][3] - e['bbox'][1]))
+        for e in lets:
+            if e is not main:
+                e['papel'] = 'apoio'
+    # elementos de apoio sobrepostos (≥ 50%) ao lettering ou à imagem acompanham esse elemento
+    for e in els:
+        if e['papel'] != 'apoio':
+            continue
+        for o in els:
+            if o is e or o['papel'] not in ('lettering', 'imagem'):
+                continue
+            ae = area(e['bbox'])
+            if ae and area(o['bbox']) > ae and inter(e['bbox'], o['bbox']) / ae >= 0.5:
+                e['acompanha'] = els.index(o)
+                break
+    # PNGs para a prévia
+    pdir = os.path.join(out, f'p{ai}')
+    os.makedirs(pdir, exist_ok=True)
+    for k, e in enumerate(els):
+        layer = psd
+        for idx in e['caminho']:
+            layer = list(layer)[idx]
+        render(layer, ab.bbox).save(os.path.join(pdir, f'e{k}.png'))
+        e['png'] = f'p{ai}/e{k}.png'
+    result['pranchetas'].append({'indice': ai, 'nome': ab.name, 'w': W, 'h': H, 'elementos': els})
+    print(f'prancheta {ai} "{ab.name}" {W}x{H}: ' + ', '.join(f"{e['papel']}" + (f"→{e['acompanha']}" if 'acompanha' in e else '') for e in els))
+
+json.dump(result, open(os.path.join(out, 'diretriz.json'), 'w'), ensure_ascii=False, indent=1)

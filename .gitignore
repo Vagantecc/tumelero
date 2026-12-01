@@ -6,3 +6,4 @@ node_modules/
 .DS_Store
 campaigns/*/assets/
 campaigns/*/_ingest/
+campaigns/*/_diretriz/
