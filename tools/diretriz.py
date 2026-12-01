@@ -3,9 +3,12 @@
 # com caminho de layer (para o Photoshop duplicar o layer editável) e bbox relativo.
 # Também salva um PNG por elemento, só para a prévia gerada fora do Photoshop.
 #
+# Papel: camada nomeada "@papel" (ex.: "@lettering", "@apoio:imagem") > correção em
+# campaign.yaml (kvs[].papeis, por prancheta e nome de layer) > heurística.
+#
 # Uso: python3 tools/diretriz.py <arquivo.psd> <campanha> <linha>
 # Saída: campaigns/<campanha>/_diretriz/<linha>/diretriz.json (+ PNGs dos elementos)
-import json, os, re, sys
+import json, os, re, sys, unicodedata
 from psd_tools import PSDImage
 from PIL import Image
 
@@ -14,6 +17,32 @@ root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 out = os.path.join(root, 'campaigns', slug, '_diretriz', linha)
 os.makedirs(out, exist_ok=True)
 psd = PSDImage.open(psd_path)
+
+# correções da campanha (kvs[].papeis) para este PSD; pranchetas com diretriz: false são puladas
+papeis, pular = {}, set()
+try:
+    cpath = os.path.join(root, 'campaigns', slug, 'campaign.yaml')
+    try:
+        import yaml
+        camp = yaml.safe_load(open(cpath, encoding='utf-8'))
+    except ImportError:  # sem PyYAML: aceita campaign.yaml escrito em JSON (JSON é YAML válido)
+        camp = json.load(open(cpath, encoding='utf-8'))
+    for kv in camp.get('kvs') or []:
+        if os.path.basename(kv.get('arquivo', '')) == os.path.basename(psd_path):
+            nfc = lambda t: unicodedata.normalize('NFC', t)
+            papeis = {nfc(a): {nfc(k): v for k, v in (m or {}).items()} for a, m in (kv.get('papeis') or {}).items()}
+            pular = {pr['nome'] for pr in kv.get('pranchetas') or [] if pr.get('diretriz') is False}
+except ValueError:
+    print('aviso: PyYAML ausente e campaign.yaml não é JSON: correções de papéis ignoradas (pip install pyyaml)')
+except FileNotFoundError:
+    pass
+
+
+def tag(l, ov):
+    """Papel explícito: "@papel" no nome do layer ou correção da campanha. None = heurística."""
+    if l.name.startswith('@'):
+        return l.name[1:].split()[0].lower()
+    return ov.get(unicodedata.normalize('NFC', l.name))
 
 
 def area(b):
@@ -71,7 +100,7 @@ def is_bg_group(g):
     return all(l.kind in ('pixel', 'solidcolorfill', 'shape', 'gradientfill') for l in leaves(g))
 
 
-def elements(container, ab, path):
+def elements(container, ab, path, ov):
     """Unidades de layout: desce em grupos 'envelope' grandes; mantém grupos pequenos inteiros."""
     A = area(ab.bbox)
     for i, l in enumerate(container):
@@ -79,8 +108,11 @@ def elements(container, ab, path):
         if not l.visible or area(l.bbox) == 0:
             continue
         a = inter(l.bbox, ab.bbox) / A
-        if l.is_group() and not is_bg_group(l) and a > 0.4 and len(list(l)) > 1:
-            yield from elements(l, ab, p)
+        t = tag(l, ov)
+        if l.is_group() and t == 'desce':
+            yield from elements(l, ab, p, ov)
+        elif t is None and l.is_group() and not is_bg_group(l) and a > 0.4 and len(list(l)) > 1:
+            yield from elements(l, ab, p, ov)
         else:
             yield l, p
 
@@ -113,18 +145,21 @@ def classify(l, ab):
 
 result = {'arquivo': os.path.basename(psd_path), 'linha': linha, 'pranchetas': []}
 for ai, ab in enumerate(psd):
-    if ab.kind != 'artboard' or not ab.visible:
+    if ab.kind != 'artboard' or not ab.visible or ab.name in pular:
         continue
     W, H = ab.width, ab.height
+    ov = papeis.get(unicodedata.normalize('NFC', ab.name), {})
     els = []
-    for l, p in elements(ab, ab, [ai]):
-        role = classify(l, ab)
+    for l, p in elements(ab, ab, [ai], ov):
+        t = tag(l, ov)
+        role, segue = (t.split(':') + [None])[:2] if t else (classify(l, ab), None)
         b = l.bbox
-        els.append({'papel': role, 'nome': l.name, 'tipo': l.kind, 'caminho': p,
+        els.append({'papel': role, 'nome': l.name, 'tipo': l.kind, 'caminho': p, 'origem': 'tag' if t else 'heuristica',
+                    '_segue': segue,
                     'bbox': [(b[0] - ab.left) / W, (b[1] - ab.top) / H, (b[2] - ab.left) / W, (b[3] - ab.top) / H],
                     'blend': str(l.blend_mode).split('.')[-1]})
     # lettering: o maior vetor; os outros vetores viram apoio
-    lets = [e for e in els if e['papel'] == 'lettering']
+    lets = [e for e in els if e['papel'] == 'lettering' and e['origem'] == 'heuristica']
     if lets:
         main = max(lets, key=lambda e: (e['bbox'][2] - e['bbox'][0]) * (e['bbox'][3] - e['bbox'][1]))
         for e in lets:
@@ -132,7 +167,13 @@ for ai, ab in enumerate(psd):
                 e['papel'] = 'apoio'
     # elementos de apoio sobrepostos (≥ 50%) ao lettering ou à imagem acompanham esse elemento
     for e in els:
+        segue = e.pop('_segue')
         if e['papel'] != 'apoio':
+            continue
+        if segue:
+            alvo = [k for k, o in enumerate(els) if o['papel'] == segue]
+            if alvo:
+                e['acompanha'] = alvo[0]
             continue
         for o in els:
             if o is e or o['papel'] not in ('lettering', 'imagem'):
@@ -150,7 +191,7 @@ for ai, ab in enumerate(psd):
             layer = list(layer)[idx]
         render(layer, ab.bbox).save(os.path.join(pdir, f'e{k}.png'))
         e['png'] = f'p{ai}/e{k}.png'
-    result['pranchetas'].append({'indice': ai, 'nome': ab.name, 'w': W, 'h': H, 'elementos': els})
+    result['pranchetas'].append({'indice': ai, 'nome': ab.name, 'w': W, 'h': H, 'bbox_psd': list(ab.bbox), 'elementos': els})
     print(f'prancheta {ai} "{ab.name}" {W}x{H}: ' + ', '.join(f"{e['papel']}" + (f"→{e['acompanha']}" if 'acompanha' in e else '') for e in els))
 
 json.dump(result, open(os.path.join(out, 'diretriz.json'), 'w'), ensure_ascii=False, indent=1)

@@ -4,7 +4,7 @@
 slug: verao-2026
 brand: tumelero
 nome: Verão
-status: rascunho
+status: confirmado          # KV aprovado e papéis confirmados em 01/12 (kvs[0])
 proprietaria: true
 phases: [verao]
 extra_colors: []
@@ -32,7 +32,7 @@ roles:
   produtos: []
   selos: []
 copy:
-  titulo: "VERÃO"
+  titulo: "VERÃO DE OFERTAS"
   subtitulo: "Dias de sol, casa renovada e muitas ofertas."
   cta: null
   contexto: null
@@ -51,16 +51,40 @@ regras_composicao:
     confirmado: false
 # Pasta de origem atualizada em 23/11 (config/fontes.yaml → Drive "tumelero/Verão").
 # Três linhas criativas, cada uma com pranchetas H / V / ultra-horizontal (= peças-diretriz).
+# Caminhos relativos a DESDOBRADOR_INPUTS (no Mac: ~/Downloads). Nada disto entra no git.
 kvs:
-  - arquivo: "drive/verao/kv_verão 1.psd"
+  - arquivo: "Verão tumelero/kv_verão 1.psd"      # 558 MB, RGB, 8611×6269 (01/12)
+    aprovado: true                                  # cliente (01/12): linha aprovada; as outras ficam no histórico
     linha: verao-cortador
-    titulo: VERÃO
+    titulo: VERÃO DE OFERTAS                        # o lettering deste PSD é "VERÃO DE OFERTAS" (antes registrado como "VERÃO")
     conceito: "Dias de sol, casa renovada e muitas ofertas."
     pranchetas:
-      - { nome: Prancheta 1, w: 4000, h: 2250, uso: horizontal 16:9 }
-      - { nome: Prancheta 1 copiar 2, w: 2250, h: 4000, uso: vertical 9:16 }
-      - { nome: Prancheta 1 copiar, w: 4000, h: 700, uso: ultra-horizontal 5,7:1 }
-  - arquivo: "drive/verao/kv verão_02.psd"
+      - { nome: kv_principal,  w: 4000, h: 2250, uso: horizontal 16:9 }
+      - { nome: kv_vertical,   w: 2250, h: 4000, uso: vertical 9:16 }
+      - { nome: KV_horizontal, w: 4000, h: 700,  uso: ultra-horizontal 5,7:1 }
+      - { nome: poses joão com os produtos, w: 4000, h: 2250, uso: "assets: 7 produtos/poses (não é diretriz)", diretriz: false }
+    # Correções da classificação heurística (tools/diretriz.py), confirmadas pelo cliente em 01/12.
+    # prancheta → nome do layer → papel. "apoio:imagem" = apoio que acompanha a imagem;
+    # "desce" = separar o grupo nos seus filhos. Camadas nomeadas "@papel" no PSD dispensam isto.
+    papeis:
+      kv_principal:
+        "Verão_img hero": imagem
+        "vinheta": "apoio:imagem"
+        "Agrupar 1": desce                          # texto + onda → texto e faixa separados
+        "Gemini_Generated_Image_hpmw7uhpmw7uhpmw": faixa   # onda amarela/laranja
+        "verão de ofertas": lettering
+      kv_vertical:
+        "Verão_img hero": imagem
+        "vinheta": "apoio:fundo"
+      KV_horizontal:
+        "vinheta": "apoio:fundo"
+        "gimmick": lettering
+        "barra ondulada": "apoio:imagem"            # divisor ondulado entre foto e bloco azul
+    # Vertical: o logo existe, mas está escondido atrás do lettering. Cliente (01/12): incluir o
+    # logo visível nas peças derivadas.
+    logo_vertical_visivel: true
+  - aprovado: false
+    arquivo: "drive/verao/kv verão_02.psd"
     linha: verao-de-ofertas
     titulo: VERÃO DE OFERTAS
     conceito: "A estação perfeita pra cuidar da tua casa com economia."
@@ -71,7 +95,8 @@ kvs:
       - { nome: Prancheta 1 copiar, w: 1920, h: 1080, uso: "assets: lettering H e compacto" }
       - { nome: Prancheta 1 copiar 4, w: 1920, h: 1080, uso: "assets: fundo raios + onda" }
       - { nome: Prancheta 1 copiar 2, w: 1920, h: 1080, uso: "assets: 8 poses do mascote" }
-  - arquivo: "drive/verao/kv 03.psd"
+  - aprovado: false
+    arquivo: "drive/verao/kv 03.psd"
     linha: verao-imperdivel
     titulo: VERÃO IMPERDÍVEL
     conceito: "Uma estação cheia de ofertas pra renovar tua casa."
@@ -80,7 +105,7 @@ kvs:
       - { nome: Prancheta 1 copiar 2, w: 1080, h: 1920, uso: vertical 9:16 }
       - { nome: Prancheta 1 copiar, w: 1920, h: 300, uso: ultra-horizontal 6,4:1 }
 pendencias:
-  - "Escolher a linha criativa (verao-cortador, verao-de-ofertas ou verao-imperdivel) — o mapeamento de papéis acima ainda é do KV antigo (Gemini)"
+  - "Linha aprovada: kvs[0] (kv_verão 1.psd, VERÃO DE OFERTAS). O bloco roles acima ainda é do KV antigo; o desdobramento usa kvs[0] + papeis"
   - Lettering vertical inexistente (necessário para triedro, big tower, pedágio, parallax mobile)
   - "Foto única — separar mascote/cortador do cenário (recorte) para reposicionar nos formatos extremos"
   - CTA e ofertas/produtos/selos não constam no KV

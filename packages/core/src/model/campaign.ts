@@ -61,10 +61,24 @@ export const Campaign = z
       .array(
         z.object({
           arquivo: z.string(),
+          aprovado: z.boolean().default(false),
           linha: z.string(),
           titulo: z.string().optional(),
           conceito: z.string().optional(),
-          pranchetas: z.array(z.object({ nome: z.string(), w: z.number().positive(), h: z.number().positive(), uso: z.string() })).default([]),
+          pranchetas: z
+            .array(
+              z.object({
+                nome: z.string(),
+                w: z.number().positive(),
+                h: z.number().positive(),
+                uso: z.string(),
+                diretriz: z.boolean().default(true),
+              }),
+            )
+            .default([]),
+          /** correções da heurística de papéis: prancheta → nome do layer → papel ("apoio:imagem", "desce") */
+          papeis: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+          logo_vertical_visivel: z.boolean().default(false),
         }),
       )
       .default([]),
