@@ -108,14 +108,15 @@ function eixoSangrando(a0: number, a1: number, S: number, t: number, b: number, 
     const s2 = Math.max(s, (t + 2 * b) / S);
     return [t / 2 - (S / 2) * s2, s2];
   }
+  // a sobra além da borda (formas rotacionadas, ondas) é preservada × k, não só o bbox
   if (ini) {
     const e = borda(a1, S, t, k);
-    const s2 = Math.max(s, (e + b) / (a1 - a0));
+    const s2 = Math.max(s, (e + b - a0 * k) / (a1 - a0));
     return [e - a1 * s2, s2];
   }
   if (fim) {
     const e = borda(a0, S, t, k);
-    const s2 = Math.max(s, (t + b - e) / (a1 - a0));
+    const s2 = Math.max(s, (t + b + (a1 - S) * k - e) / (a1 - a0));
     return [e - a0 * s2, s2];
   }
   return [ancorar(a0, a1, S, t, s), s];
@@ -188,8 +189,12 @@ export function retarget(d: Diretriz, alvoIn: Alvo, op: Opcoes = {}): Layout {
       col[i] = base(i, s, s, w / 2 - (W / 2) * s, h / 2 - (H / 2) * s);
     } else if (e.papel === 'faixa') {
       // largura: estica até as sangrias que já tocava; borda interna (bloco que começa no meio) ancorada
-      const [ox, sx] = eixoSangrando(a0, a1, W, w, b, k);
-      const [oy, sy] = eixoSangrando(b0, b1, H, h, b, k);
+      let [ox, sx] = eixoSangrando(a0, a1, W, w, b, k);
+      let [oy, sy] = eixoSangrando(b0, b1, H, h, b, k);
+      // atravessa um eixo inteiro (ex.: retângulo rotacionado): nesse eixo usa a maior escala,
+      // para o esticamento do outro eixo não descobrir os cantos
+      if (b0 <= 0 && b1 >= H && sx > sy) [oy, sy] = [h / 2 - (H / 2) * sx, sx];
+      if (a0 <= 0 && a1 >= W && sy > sx) [ox, sx] = [w / 2 - (W / 2) * sy, sy];
       col[i] = base(i, sx, sy, ox, oy);
     } else if (e.papel === 'imagem') {
       // escala única que satisfaz a sangria nos dois eixos
@@ -232,7 +237,7 @@ export function retarget(d: Diretriz, alvoIn: Alvo, op: Opcoes = {}): Layout {
     for (let tent = 0; tent < 12 && conflitos().length; tent++) {
       const j = conflitos()[0]!;
       const o = col[j]!.box;
-      const gap = 0.25 * Math.min(c.box[3] - c.box[1], c.box[2] - c.box[0]);
+      const gap = 0.5 * Math.min(c.box[3] - c.box[1], o[3] - o[1]);
       // menor deslocamento que tira da frente, ficando na área segura
       const opcoes: [number, number][] = [
         [0, o[3] + gap - c.box[1]],
