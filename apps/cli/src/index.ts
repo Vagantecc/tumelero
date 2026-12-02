@@ -21,6 +21,8 @@ import {
   writeAse,
 } from '@desdobrador/core';
 
+import { produce } from './production.js';
+
 const program = new Command();
 program.name('desdobrador').description('Desdobrador de peças Adobe — HOC').version('0.1.0');
 
@@ -161,12 +163,25 @@ program
     }),
   );
 
+program
+  .command('run')
+  .description('gera arquivos Adobe editáveis e prancha de prévias')
+  .requiredOption('--campanha <slug>', 'campanha aprovada')
+  .option('--formatos <selecao>', 'diretrizes, todos ou IDs separados por vírgula', 'diretrizes')
+  .requiredOption('--saida <pasta>', 'pasta final escolhida para este lote')
+  .option('--inputs <pasta>', 'pasta dos arquivos de origem')
+  .option('--kv <arquivo>', 'caminho do PSD aprovado quando estiver fora da pasta de inputs')
+  .option('--logo <arquivo>', 'caminho do logo vetorial oficial quando estiver fora da pasta de inputs')
+  .option('--python <executavel>', 'Python com psd-tools, PyYAML e Pillow')
+  .option('--somente-job', 'gera o job sem abrir os apps Adobe')
+  .option('--diretriz <json>', 'usa uma extração existente em vez de reler o PSD')
+  .action((options) => run(() => produce(paths(), options)));
+
 for (const [name, desc, milestone] of [
   ['brand-extract', 'extrai logos/casa/ícones do MIV.indd (InDesign)', 'M1b'],
   ['dieline', 'extrai a geometria de uma faca (InDesign)', 'M1b'],
   ['ingest', 'ingere o KV-mestre e propõe o mapeamento de papéis', 'M2'],
   ['confirm', 'abre o mapping-preview para confirmar papéis', 'M2'],
-  ['run', 'desdobra as peças', 'M3'],
   ['validate', 'roda o validador MIV', 'M5'],
   ['present', 'monta a apresentação no Google Slides', 'M6'],
   ['status', 'troca a tag de status de uma peça', 'M6'],

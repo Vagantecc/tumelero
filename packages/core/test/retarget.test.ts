@@ -92,6 +92,31 @@ describe('retarget', () => {
     expect(by(l, 'faixa').box[0]).toBeLessThan(foto[2]);
   });
 
+  it('alinha a borda interna da foto à divisória com sangria e largura limitada', () => {
+    const ultra = d.pranchetas[2]!;
+    const divider = { ...el('apoio', 'divisória', [0.43, -0.1, 0.49, 1.1], 0), origem: 'tag' };
+    const source = { ...d, pranchetas: [...d.pranchetas.slice(0, 2), { ...ultra, elementos: [...ultra.elementos, divider] }] };
+    const layout = retarget(source, { w: 800, h: 80, sangria: 3, margem: 5 }, { fotoMax: 0.12 });
+    const photo = by(layout, 'imagem');
+    const wave = layout.elementos.find((element) => element.nome === 'divisória')!;
+    const seam = 0.46 * ultra.w;
+    expect(wave.ox + seam * wave.sx).toBeCloseTo(photo.ox + seam * photo.sx, 8);
+    expect(photo.box[0]).toBeLessThanOrEqual(-3);
+  });
+
+  it('mantém o apoio explícito com seu elemento, mesmo sobre o lettering', () => {
+    const source = { ...d, pranchetas: d.pranchetas.map((board) => ({
+      ...board,
+      elementos: board.elementos.map((element) => element.nome === 'brilho'
+        ? { ...element, origem: 'tag' as const }
+        : element),
+    })) };
+    const layout = retarget(source, { w: 300, h: 250 });
+    const support = layout.elementos.find((element) => element.nome === 'brilho')!;
+    expect(support.sx).toBe(by(layout, 'imagem').sx);
+    expect(support.ox).toBe(by(layout, 'imagem').ox);
+  });
+
   it('apoio acompanha o lettering quando está sobre ele', () => {
     const l = retarget(d, { w: 300, h: 250 });
     const br = l.elementos.find((e) => e.nome === 'brilho')!;

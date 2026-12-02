@@ -8,3 +8,4 @@ campaigns/*/assets/
 campaigns/*/_ingest/
 campaigns/*/_diretriz/
 __pycache__/
+.venv/

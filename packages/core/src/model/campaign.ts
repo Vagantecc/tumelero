@@ -78,6 +78,8 @@ export const Campaign = z
             .default([]),
           /** correções da heurística de papéis: prancheta → nome do layer → papel ("apoio:imagem", "desce") */
           papeis: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+          logo_impresso: Asset.optional(),
+          fonte_estilo: Asset.optional(),
           logo_vertical_visivel: z.boolean().default(false),
         }),
       )

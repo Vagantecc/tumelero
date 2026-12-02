@@ -24,6 +24,7 @@ export interface DiretrizElemento {
   /** relativo à prancheta (0–1; pode passar das bordas) */
   bbox: Box;
   acompanha?: number;
+  origem?: 'tag' | 'heuristica';
 }
 export interface DiretrizPrancheta {
   indice: number;
@@ -176,7 +177,7 @@ export function retarget(d: Diretriz, alvoIn: Alvo, op: Opcoes = {}): Layout {
   // brilho/sombra sobre o lettering acompanham o lettering, não a foto que está por baixo
   const els = p.elementos.map((e) => ({ ...e }));
   els.forEach((e, i) => {
-    if (e.papel !== 'apoio') return;
+    if (e.papel !== 'apoio' || e.origem === 'tag') return;
     const let_ = els.findIndex((o) => o.papel === 'lettering');
     if (let_ >= 0 && let_ !== e.acompanha && area(px[i]!) && inter(px[i]!, px[let_]!) / area(px[i]!) >= 0.5) e.acompanha = let_;
   });
@@ -314,7 +315,7 @@ function conteudo(p: DiretrizPrancheta, op: Opcoes) {
   p.elementos.forEach((e, i) => {
     if (e.papel !== 'apoio' || let_ < 0) return;
     const b = pxBox(p, e);
-    if (e.acompanha === let_ || (area(b) && inter(b, pxBox(p, p.elementos[let_]!)) / area(b) >= 0.5)) idx.push(i);
+    if (e.acompanha === let_ || (e.origem !== 'tag' && area(b) && inter(b, pxBox(p, p.elementos[let_]!)) / area(b) >= 0.5)) idx.push(i);
   });
   const caixas = new Map<number, Box>(idx.map((i) => [i, pxBox(p, p.elementos[i]!)]));
   const logo = idx.find((i) => p.elementos[i]!.papel === 'logo');
@@ -382,11 +383,9 @@ function retargetZonas(d: Diretriz, p: DiretrizPrancheta, alvoIn: Alvo, op: Opco
   const zA: [number, number] = fotoNoFim ? [epT, T[A] + b] : [-b, epT];
   const rA: [number, number] = fotoNoFim ? [ep, S[A]] : [0, ep];
   const sp = Math.max((zA[1] - zA[0]) / (rA[1] - rA[0]), (T[C] + 2 * b) / S[C]);
-  const fotoOA = (zA[0] + zA[1]) / 2 - ((rA[0] + rA[1]) / 2) * sp;
-  const fotoCol = put(p, imgI, sp, fotoOA, sp, cruzCentro(sp), imgI);
+  put(p, imgI, sp, preso(sp), sp, cruzCentro(sp), imgI);
 
   const cont0 = conteudo(p, op);
-  let fimDiv = epT; // borda da divisória do lado do conteúdo (alvo)
   const doConteudo = (bx: Box) => (fotoNoFim ? lo(bx, A) <= 0 + EPS * S[A] : hi(bx, A) >= (1 - EPS) * S[A]);
   let bloco: Colocacao | null = null;
   const segue = (q: Colocacao, i: number) => {
@@ -420,8 +419,7 @@ function retargetZonas(d: Diretriz, p: DiretrizPrancheta, alvoIn: Alvo, op: Opco
     }
     if (atravessa || e.papel === 'faixa' || e.papel === 'apoio') {
       // divisória (onda / barra ondulada): uniforme, presa à borda da foto
-      const c = put(p, i, sc, preso(sc), sc, cruzCentro(sc), i);
-      if (atravessa) fimDiv = fotoNoFim ? Math.min(fimDiv, lo(c.box, A)) : Math.max(fimDiv, hi(c.box, A));
+      put(p, i, sc, preso(sc), sc, cruzCentro(sc), i);
     }
   });
   // apoios: os que acompanham o fundo vivem recortados dentro do bloco (vinheta) → seguem o bloco;
@@ -437,8 +435,6 @@ function retargetZonas(d: Diretriz, p: DiretrizPrancheta, alvoIn: Alvo, op: Opco
     } else if (alvo) segue(alvo, i);
   }
   out.sort((x, y) => x.z - y.z);
-  // apoios que acompanham a foto (ex.: vinheta) depois da foto existir
-  void fotoCol;
 
   // zona de conteúdo: do lado oposto da foto até o limite do conteúdo no aprovado, mapeado pela divisória
   const limiteSrc = fotoNoFim ? hi(cont0.bbox, A) : lo(cont0.bbox, A);
@@ -453,24 +449,31 @@ function retargetZonas(d: Diretriz, p: DiretrizPrancheta, alvoIn: Alvo, op: Opco
   // arranjo: prancheta cujo conteúdo tem a proporção mais parecida com a zona
   const opcoes = d.pranchetas.map((q) => conteudo(q, op)).filter((c) => c.idx.some((i) => c.p.elementos[i]!.papel === 'lettering'));
   const asp = (bx: Box) => (bx[2] - bx[0]) / (bx[3] - bx[1]);
+  if (!opcoes.length) return null;
   const cc = opcoes.reduce((x, y) => (Math.abs(Math.log(asp(y.bbox) / (zw / zh))) < Math.abs(Math.log(asp(x.bbox) / (zw / zh))) ? y : x));
   const ga: Eixo = asp(cc.bbox) >= 1 ? 0 : 1;
   const gs = grupos(cc, ga);
   const gb = gs.map((g) => uniao(g.map((i) => cc.caixas.get(i)!)));
   const cw = cc.bbox[2] - cc.bbox[0], ch = cc.bbox[3] - cc.bbox[1];
   // escala: cabe na zona; o espaço que sobra no eixo dos grupos vira respiro distribuído
-  const s = Math.min(zw / cw, zh / ch);
+  const distancias = gb.slice(1).map((box, index) => {
+    const previous = gb[index]!;
+    const space = lo(box, ga) - hi(previous, ga);
+    const smallerHeight = Math.min(box[3] - box[1], previous[3] - previous[1]);
+    return Math.max(space, smallerHeight / 2);
+  });
   const zlen = ga === 0 ? zw : zh;
-  const soma = gb.reduce((t, x) => t + (hi(x, ga) - lo(x, ga)) * s, 0);
-  const internos = gb.slice(1).reduce((t, x, j) => t + Math.max(0, lo(x, ga) - hi(gb[j]!, ga)) * s, 0);
-  const folga = Math.max(0, zlen - soma - internos);
+  const naturalLength = gb.reduce((total, box) => total + hi(box, ga) - lo(box, ga), 0);
+  const reserved = distancias.reduce((total, space) => total + space, 0);
+  const s = Math.min(zw / cw, zh / ch, zlen / (naturalLength + reserved));
+  const folga = Math.max(0, zlen - (naturalLength + reserved) * s);
   const gap = folga / (gs.length + 1);
   let cur = (ga === 0 ? Z[0] : Z[1]) + gap;
   const zc0 = ga === 0 ? Z[1] : Z[0], zc1 = ga === 0 ? Z[3] : Z[2];
   const ga2 = (1 - ga) as Eixo;
   gs.forEach((g, j) => {
     const B = gb[j]!;
-    if (j > 0) cur += Math.max(0, lo(B, ga) - hi(gb[j - 1]!, ga)) * s;
+    if (j > 0) cur += distancias[j - 1]! * s;
     const oG = cur - lo(B, ga) * s;
     const oX = (zc0 + zc1) / 2 - ((lo(B, ga2) + hi(B, ga2)) / 2) * s;
     for (const i of g) {

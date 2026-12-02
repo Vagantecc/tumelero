@@ -83,6 +83,8 @@ kvs:
     # Vertical: o logo existe, mas está escondido atrás do lettering. Cliente (01/12): incluir o
     # logo visível nas peças derivadas.
     logo_vertical_visivel: true
+    logo_impresso: "Verão tumelero/logo tumelero.ai"
+    fonte_estilo: Black
   - aprovado: false
     arquivo: "drive/verao/kv verão_02.psd"
     linha: verao-de-ofertas

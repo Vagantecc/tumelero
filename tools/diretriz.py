@@ -8,13 +8,20 @@
 #
 # Uso: python3 tools/diretriz.py <arquivo.psd> <campanha> <linha>
 # Saída: campaigns/<campanha>/_diretriz/<linha>/diretriz.json (+ PNGs dos elementos)
-import json, os, re, sys, unicodedata
+import argparse, json, os, unicodedata
 from psd_tools import PSDImage
 from PIL import Image
 
-psd_path, slug, linha = sys.argv[1], sys.argv[2], sys.argv[3]
+parser = argparse.ArgumentParser()
+parser.add_argument('psd')
+parser.add_argument('campanha')
+parser.add_argument('linha')
+parser.add_argument('--saida')
+parser.add_argument('--sem-png', action='store_true', help='extrai somente a geometria e os papéis')
+args = parser.parse_args()
+psd_path, slug, linha = args.psd, args.campanha, args.linha
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-out = os.path.join(root, 'campaigns', slug, '_diretriz', linha)
+out = args.saida or os.path.join(root, 'campaigns', slug, '_diretriz', linha)
 os.makedirs(out, exist_ok=True)
 psd = PSDImage.open(psd_path)
 
@@ -27,11 +34,17 @@ try:
         camp = yaml.safe_load(open(cpath, encoding='utf-8'))
     except ImportError:  # sem PyYAML: aceita campaign.yaml escrito em JSON (JSON é YAML válido)
         camp = json.load(open(cpath, encoding='utf-8'))
-    for kv in camp.get('kvs') or []:
-        if os.path.basename(kv.get('arquivo', '')) == os.path.basename(psd_path):
-            nfc = lambda t: unicodedata.normalize('NFC', t)
-            papeis = {nfc(a): {nfc(k): v for k, v in (m or {}).items()} for a, m in (kv.get('papeis') or {}).items()}
-            pular = {pr['nome'] for pr in kv.get('pranchetas') or [] if pr.get('diretriz') is False}
+    def nfc(text):
+        return unicodedata.normalize('NFC', text)
+
+    kvs = camp.get('kvs') or []
+    filename = nfc(os.path.basename(psd_path))
+    kv = next((item for item in kvs if nfc(os.path.basename(item.get('arquivo', ''))) == filename), None)
+    if kv is None:
+        kv = next((item for item in kvs if item.get('aprovado') and item.get('linha') == linha), None)
+    if kv:
+        papeis = {nfc(a): {nfc(k): v for k, v in (m or {}).items()} for a, m in (kv.get('papeis') or {}).items()}
+        pular = {nfc(pr['nome']) for pr in kv.get('pranchetas') or [] if pr.get('diretriz') is False}
 except ValueError:
     print('aviso: PyYAML ausente e campaign.yaml não é JSON: correções de papéis ignoradas (pip install pyyaml)')
 except FileNotFoundError:
@@ -40,9 +53,17 @@ except FileNotFoundError:
 
 def tag(l, ov):
     """Papel explícito: "@papel" no nome do layer ou correção da campanha. None = heurística."""
+    explicit = ''
     if l.name.startswith('@'):
-        return l.name[1:].split()[0].lower()
-    return ov.get(unicodedata.normalize('NFC', l.name))
+        explicit = (l.name[1:].strip().split() or [''])[0].lower()
+    explicit = explicit or ov.get(unicodedata.normalize('NFC', l.name), '')
+    role, separator, follows = explicit.partition(':')
+    role = {'conceito': 'texto', 'lettering-h': 'lettering', 'lettering-v': 'lettering'}.get(role, role)
+    if role.startswith('apoio-'):
+        role = 'apoio'
+    if role in {'fundo', 'faixa', 'imagem', 'lettering', 'texto', 'logo', 'apoio', 'desce'}:
+        return role + separator + follows
+    return None
 
 
 def area(b):
@@ -111,7 +132,7 @@ def elements(container, ab, path, ov):
         t = tag(l, ov)
         if l.is_group() and t == 'desce':
             yield from elements(l, ab, p, ov)
-        elif t is None and l.is_group() and not is_bg_group(l) and a > 0.4 and len(list(l)) > 1:
+        elif t is None and l.is_group() and not l.has_mask() and not l.has_vector_mask() and not is_bg_group(l) and a > 0.4 and len(list(l)) > 1:
             yield from elements(l, ab, p, ov)
         else:
             yield l, p
@@ -145,7 +166,7 @@ def classify(l, ab):
 
 result = {'arquivo': os.path.basename(psd_path), 'linha': linha, 'pranchetas': []}
 for ai, ab in enumerate(psd):
-    if ab.kind != 'artboard' or not ab.visible or ab.name in pular:
+    if ab.kind != 'artboard' or not ab.visible or unicodedata.normalize('NFC', ab.name) in pular:
         continue
     W, H = ab.width, ab.height
     ov = papeis.get(unicodedata.normalize('NFC', ab.name), {})
@@ -183,15 +204,17 @@ for ai, ab in enumerate(psd):
                 e['acompanha'] = els.index(o)
                 break
     # PNGs para a prévia
-    pdir = os.path.join(out, f'p{ai}')
-    os.makedirs(pdir, exist_ok=True)
-    for k, e in enumerate(els):
-        layer = psd
-        for idx in e['caminho']:
-            layer = list(layer)[idx]
-        render(layer, ab.bbox).save(os.path.join(pdir, f'e{k}.png'))
-        e['png'] = f'p{ai}/e{k}.png'
+    if not args.sem_png:
+        pdir = os.path.join(out, f'p{ai}')
+        os.makedirs(pdir, exist_ok=True)
+        for k, e in enumerate(els):
+            layer = psd
+            for idx in e['caminho']:
+                layer = list(layer)[idx]
+            render(layer, ab.bbox).save(os.path.join(pdir, f'e{k}.png'))
+            e['png'] = f'p{ai}/e{k}.png'
     result['pranchetas'].append({'indice': ai, 'nome': ab.name, 'w': W, 'h': H, 'bbox_psd': list(ab.bbox), 'elementos': els})
     print(f'prancheta {ai} "{ab.name}" {W}x{H}: ' + ', '.join(f"{e['papel']}" + (f"→{e['acompanha']}" if 'acompanha' in e else '') for e in els))
 
-json.dump(result, open(os.path.join(out, 'diretriz.json'), 'w'), ensure_ascii=False, indent=1)
+with open(os.path.join(out, 'diretriz.json'), 'w', encoding='utf-8') as file:
+    json.dump(result, file, ensure_ascii=False, indent=1)

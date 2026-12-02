@@ -9,7 +9,7 @@
 var LOG = [];
 function log(s) { LOG.push(s); }
 function readJSON(p) { var f = new File(p); f.encoding = 'UTF-8'; if (!f.open('r')) return null; var t = f.read(); f.close(); return eval('(' + t + ')'); }
-function writeText(p, t) { var f = new File(p); f.encoding = 'UTF-8'; f.open('w'); f.write(t); f.close(); }
+function writeText(p, t) { var f = new File(p); f.encoding = 'UTF-8'; if (!f.open('w')) throw new Error('Não foi possível gravar ' + p); f.write(t); f.close(); }
 
 function fonte(family, estilo) {
   var f = app.fonts.itemByName(family + '\t' + estilo);
@@ -37,21 +37,17 @@ function cor(doc, rgb, job) {
 function texto(doc, page, job, p, info) {
   var t = p.indesign.texto, b = t.box;
   var tf = page.textFrames.add({ geometricBounds: [b[1], b[0], b[3], b[2]], label: '@texto' });
-  // quebra antes do trecho de outra cor (ex.: "MUITAS OFERTAS." em amarelo), como no KV
-  var txt = info.conteudo.replace(/\r\n|\n/g, '\r'), tr = info.trechos;
-  if (tr.length > 1 && tr[1].rgb && tr[0].rgb && tr[1].rgb.join() != tr[0].rgb.join() && txt.charAt(tr[1].de - 1) == ' ')
-    txt = txt.substring(0, tr[1].de - 1) + '\n' + txt.substring(tr[1].de);
-  tf.contents = txt;
+  tf.contents = info.conteudo.replace(/\r\n|\n/g, '\r');
   tf.parentStory.hyphenation = false;
   tf.textFramePreferences.verticalJustification = VerticalJustification.CENTER_ALIGN;
   tf.textFramePreferences.insetSpacing = [0, 0, 0, 0];
   var pt = 72 / 25.4 * t.mmPorPx; // pt por px da prancheta
-  var faltando = [];
+  var count = tf.parentStory.characters.length;
   for (var i = 0; i < info.trechos.length; i++) {
     var r = info.trechos[i];
-    if (r.ate <= r.de) continue;
+    if (r.ate <= r.de || r.de >= count) continue;
     var est = estiloDe(r.fonte), f = fonte(job.fonte, est);
-    if (!f) { faltando.push(est); f = fonte(job.fonte, 'Bold'); }
+    if (!f) throw new Error('Ative ' + job.fonte + ' ' + est + ' no InDesign.');
     var cs = tf.parentStory.characters.itemByRange(r.de, Math.min(r.ate, tf.parentStory.characters.length) - 1);
     cs.appliedFont = f;
     if (r.px) cs.pointSize = r.px * pt;
@@ -62,75 +58,130 @@ function texto(doc, page, job, p, info) {
   }
   var al = { left: Justification.LEFT_ALIGN, center: Justification.CENTER_ALIGN, right: Justification.RIGHT_ALIGN };
   tf.parentStory.justification = al[info.alinhamento] || Justification.LEFT_ALIGN;
-  // se não couber na caixa do motor, reduz o corpo (nunca abaixo de 60%)
-  for (var n = 0; n < 20 && tf.overflows; n++) {
-    var sz = tf.parentStory.characters.everyItem().pointSize;
-    for (var k = 0; k < tf.parentStory.characters.length; k++) tf.parentStory.characters[k].pointSize = sz[k] * 0.97;
+  for (var n = 0; n < 16 && tf.overflows; n++) {
+    for (var k = 0; k < count; k++) {
+      var ch = tf.parentStory.characters[k];
+      ch.pointSize = ch.pointSize * 0.97;
+      if (typeof ch.leading == 'number') ch.leading = ch.leading * 0.97;
+    }
   }
-  if (tf.overflows) log(p.id + ': ALERTA texto não coube na caixa');
-  if (faltando.length) log(p.id + ': ALERTA estilo(s) ' + faltando.join(', ') + ' não ativos; usado Bold');
+  if (tf.overflows) throw new Error('Conceito excede a caixa de texto. Ajuste a composição.');
   return tf;
 }
 
-function peca(job, p) {
+function configurePdf(target, job) {
+  target.pdfDestinationProfile = job.perfil_cmyk;
+  target.pdfXProfile = job.perfil_cmyk;
+  target.useDocumentBleedWithPDF = true;
+  target.exportAsSinglePages = false;
+}
+
+function peca(job, p, preset) {
   var pasta = job.saida + '/' + p.id, g = p.indesign, B = g.bleedMm;
   var link = new File(pasta + '/' + p.base + '.psd');
-  if (!link.exists) { log(p.id + ': ERRO link PSD ausente (rode o Photoshop antes)'); return; }
+  if (!link.exists) throw new Error('Link PSD ausente (rode o Photoshop antes).');
   var info = readJSON(pasta + '/texto.json');
+  if (g.texto && !info) throw new Error('Dados do texto vivo ausentes.');
   var doc = app.documents.add(false);
-  doc.viewPreferences.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
-  doc.viewPreferences.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
-  doc.viewPreferences.rulerOrigin = RulerOrigin.PAGE_ORIGIN;
-  doc.zeroPoint = [0, 0];
-  with (doc.documentPreferences) {
-    facingPages = false; pagesPerDocument = g.faces || 1;
-    pageWidth = g.docMm.w + 'mm'; pageHeight = g.docMm.h + 'mm';
-    documentBleedUniformSize = true; documentBleedTopOffset = B + 'mm';
+  try {
+    doc.viewPreferences.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+    doc.viewPreferences.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+    doc.viewPreferences.rulerOrigin = RulerOrigin.PAGE_ORIGIN;
+    doc.zeroPoint = [0, 0];
+    with (doc.documentPreferences) {
+      facingPages = false; pagesPerDocument = g.faces || 1;
+      pageWidth = g.docMm.w + 'mm'; pageHeight = g.docMm.h + 'mm';
+      documentBleedUniformSize = true; documentBleedTopOffset = B + 'mm';
+    }
+    doc.marginPreferences.properties = { top: 0, left: 0, bottom: 0, right: 0 };
+    doc.cmykProfile = job.perfil_cmyk;
+    try { doc.rgbProfile = 'sRGB IEC61966-2.1'; } catch (e) {}
+    for (var s = 0; s < job.swatches.length; s++) {
+      var sw = job.swatches[s];
+      if (!doc.colors.itemByName(sw.nome).isValid) doc.colors.add({ name: sw.nome, model: ColorModel.PROCESS, space: ColorSpace.CMYK, colorValue: sw.cmyk });
+    }
+    for (var pg = 0; pg < doc.pages.length; pg++) {
+      var page = doc.pages[pg];
+      var fr = page.rectangles.add({ geometricBounds: [-B, -B, g.docMm.h + B, g.docMm.w + B], label: '@arte', strokeWeight: 0 });
+      fr.place(link);
+      fr.fit(FitOptions.CONTENT_TO_FRAME);
+      if (g.texto) texto(doc, page, job, p, info);
+      if (g.logo && job.logo_impresso) {
+        var b = g.logo.box;
+        var logo = page.rectangles.add({ geometricBounds: [b[1], b[0], b[3], b[2]], label: '@logo vetorial', strokeWeight: 0 });
+        app.pdfPlacePreferences.pdfCrop = PDFCrop.CROP_CONTENT_VISIBLE_LAYERS;
+      app.pdfPlacePreferences.pageNumber = 1;
+      logo.place(new File(job.logo_impresso));
+        logo.fit(FitOptions.PROPORTIONALLY);
+        logo.fit(FitOptions.CENTER_CONTENT);
+      }
+    }
+    var base = pasta + '/' + p.base;
+    doc.save(new File(base + '.indd'));
+    doc.exportFile(ExportFormat.INDESIGN_MARKUP, new File(base + '.idml'));
+    app.pdfExportPreferences.pageRange = PageRange.ALL_PAGES;
+    doc.exportFile(ExportFormat.PDF_TYPE, new File(base + '.pdf'), false, preset);
+    with (app.pngExportPreferences) {
+      exportResolution = Math.min(2400, Math.ceil(2000 * 25.4 / Math.max(g.docMm.w, g.docMm.h)));
+      pngExportRange = PNGExportRangeEnum.EXPORT_RANGE;
+      pageString = '+1';
+      transparentBackground = false;
+      useDocumentBleeds = false;
+      antiAlias = true;
+    }
+    var preview = new File(base + '_previa.png');
+    doc.exportFile(ExportFormat.PNG_FORMAT, preview);
+    if (!preview.exists) {
+      var exports = new Folder(pasta).getFiles(p.base + '_previa*.png');
+      if (exports.length != 1 || !exports[0].rename(p.base + '_previa.png')) {
+        throw new Error('O InDesign não exportou a prévia da primeira página.');
+      }
+    }
+    var pac = new Folder(pasta + '/pacote');
+    pac.create();
+    if (!doc.packageForPrint(pac, true, true, true, true, true, false, true)) throw new Error('Não foi possível empacotar a peça.');
+  } finally {
+    doc.close(SaveOptions.NO);
   }
-  doc.marginPreferences.properties = { top: 0, left: 0, bottom: 0, right: 0 };
-  try { doc.cmykProfile = job.perfil_cmyk; } catch (e) { log(p.id + ': ALERTA perfil ' + job.perfil_cmyk + ' não encontrado'); }
-  try { doc.rgbProfile = 'sRGB IEC61966-2.1'; } catch (e) {}
-  for (var s = 0; s < job.swatches.length; s++) {
-    var sw = job.swatches[s];
-    if (!doc.colors.itemByName(sw.nome).isValid) doc.colors.add({ name: sw.nome, model: ColorModel.PROCESS, space: ColorSpace.CMYK, colorValue: sw.cmyk });
-  }
-  for (var pg = 0; pg < doc.pages.length; pg++) {
-    var page = doc.pages[pg];
-    var fr = page.rectangles.add({ geometricBounds: [-B, -B, g.docMm.h + B, g.docMm.w + B], label: '@arte', strokeWeight: 0 });
-    fr.place(link);
-    fr.fit(FitOptions.CONTENT_TO_FRAME);
-    if (g.texto && info) texto(doc, page, job, p, info);
-  }
-  var base = pasta + '/' + p.base;
-  doc.save(new File(base + '.indd'));
-  doc.exportFile(ExportFormat.INDESIGN_MARKUP, new File(base + '.idml'));
-  var preset = app.pdfExportPresets.itemByName('[PDF/X-1a:2001]');
-  with (app.pdfExportPreferences) { pageRange = PageRange.ALL_PAGES; useDocumentBleedWithPDF = true; }
-  doc.exportFile(ExportFormat.PDF_TYPE, new File(base + '.pdf'), false, preset);
-  with (app.pngExportPreferences) { exportResolution = 2000 / g.docMm.w * 25.4 > 300 ? 300 : 2000 / g.docMm.w * 25.4; pngExportRange = PNGExportRangeEnum.EXPORT_RANGE; pageString = '1'; transparentBackground = false; }
-  doc.exportFile(ExportFormat.PNG_FORMAT, new File(base + '_previa.png'));
-  var pac = new Folder(pasta + '/pacote');
-  pac.create();
-  doc.packageForPrint(pac, true, true, true, true, true, true, true, false, false);
-  doc.close(SaveOptions.NO);
   log(p.id + ': ok');
 }
 
 (function main(args) {
   var job = readJSON(args[0]), sel = args.length > 1 ? args[1] : 'todos';
-  app.scriptPreferences.userInteractionLevel = UserInteractionLevels.NEVER_INTERACT;
-  // Objektiv Mk3 precisa estar ativa: sem ela, para e avisa (não troca de fonte)
-  if (!fonte(job.fonte, 'Bold') && !fonte(job.fonte, 'Regular')) {
-    writeText(job.saida + '/indesign.log', 'ERRO: fonte ' + job.fonte + ' não está ativa no InDesign. Ative pelo Adobe Fonts e rode de novo.');
-    return 'ERRO: fonte ' + job.fonte + ' não ativa';
+  var interaction = app.scriptPreferences.userInteractionLevel;
+  var pdfRange = app.pdfExportPreferences.pageRange;
+  var png = app.pngExportPreferences.properties;
+  var crop = app.pdfPlacePreferences.pdfCrop, pageNumber = app.pdfPlacePreferences.pageNumber;
+  var preset = null;
+  try {
+    app.scriptPreferences.userInteractionLevel = UserInteractionLevels.NEVER_INTERACT;
+    if (!fonte(job.fonte, job.fonte_estilo || 'Regular')) {
+      throw new Error('Ative ' + job.fonte + ' ' + (job.fonte_estilo || 'Regular') + ' no InDesign.');
+    }
+    var original = app.pdfExportPresets.itemByName('[PDF/X-1a:2001]');
+    if (!original.isValid) throw new Error('Predefinição PDF/X-1a:2001 indisponível.');
+    preset = original.duplicate();
+    configurePdf(preset, job);
+    if (sel == 'preflight') {
+      log('preflight: ok');
+    } else {
+      for (var i = 0; i < job.pecas.length; i++) {
+        var p = job.pecas[i];
+        if (p.tipo != 'impresso') continue;
+        if (sel != 'todos' && (',' + sel + ',').indexOf(',' + p.id + ',') < 0) continue;
+        try { peca(job, p, preset); } catch (x) { log(p.id + ': ERRO ' + x + ' (linha ' + x.line + ')'); }
+      }
+    }
+  } catch (x) {
+    log('ERRO: ' + x);
+  } finally {
+    if (preset && preset.isValid) preset.remove();
+    app.pdfExportPreferences.pageRange = pdfRange;
+    app.pngExportPreferences.properties = png;
+    app.pdfPlacePreferences.pdfCrop = crop;
+    app.pdfPlacePreferences.pageNumber = pageNumber;
+    app.scriptPreferences.userInteractionLevel = interaction;
+    writeText(job.saida + '/indesign.log', LOG.join('\n'));
   }
-  for (var i = 0; i < job.pecas.length; i++) {
-    var p = job.pecas[i];
-    if (p.tipo != 'impresso') continue;
-    if (sel != 'todos' && (',' + sel + ',').indexOf(',' + p.id + ',') < 0) continue;
-    try { peca(job, p); } catch (x) { log(p.id + ': ERRO ' + x + ' (linha ' + x.line + ')'); }
-  }
-  app.scriptPreferences.userInteractionLevel = UserInteractionLevels.INTERACT_WITH_ALL;
-  writeText(job.saida + '/indesign.log', LOG.join('\n'));
   return LOG.join('\n');
 })(arguments);
