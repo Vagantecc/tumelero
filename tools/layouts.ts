@@ -58,9 +58,10 @@ const pecas = formatos.map((f: Format) => {
     outputName({ prefix: brand.prefixo_arquivo, campaign: camp.nome, phase: camp.phases[0]!, format: f, catalog: cat, version: 1, ext });
   const base = nome('x').replace(/\.x$/, '');
   const avisos: string[] = [];
+  const fotoMax = camp.regras_composicao.find((r) => r.formatos.includes(f.id))?.foto_largura;
   if (f.area_conteudo || f.area_segura) avisos.push('área de conteúdo/segura declarada: ainda não aplicada pelo motor (usa a peça inteira)');
   if (f.unidade === 'px') {
-    const l = retarget(d, { w: f.medida.w, h: f.medida.h }, { logoVisivel: kv.logo_vertical_visivel });
+    const l = retarget(d, { w: f.medida.w, h: f.medida.h }, { logoVisivel: kv.logo_vertical_visivel, fotoMax });
     if (f.frames?.length) avisos.push(`GIF com ${f.frames.length} frames no catálogo; a campanha não tem oferta/CTA: sai 1 frame (conceito)`);
     return {
       id: f.id,
@@ -74,12 +75,12 @@ const pecas = formatos.map((f: Format) => {
       bleedPx: 0,
       saidas: f.saidas,
       limite_bytes: f.limite_bytes ?? null,
-      elementos: l.elementos.map((e) => ({ papel: e.papel, nome: e.nome, caminho: e.caminho, z: e.z, sx: r(e.sx), sy: r(e.sy), ox: r(e.ox), oy: r(e.oy) })),
+      elementos: l.elementos.map((e) => ({ papel: e.papel, nome: e.nome, caminho: e.caminho, z: e.z, ab: e.ab, sx: r(e.sx), sy: r(e.sy), ox: r(e.ox), oy: r(e.oy) })),
       avisos: [...avisos, ...l.avisos],
     };
   }
   const g = printGeometry(f, cat);
-  const l = retarget(d, { w: g.docMm.w, h: g.docMm.h, sangria: g.bleedDocMm, margem: g.safeDocMm }, { logoVisivel: kv.logo_vertical_visivel });
+  const l = retarget(d, { w: g.docMm.w, h: g.docMm.h, sangria: g.bleedDocMm, margem: g.safeDocMm }, { logoVisivel: kv.logo_vertical_visivel, fotoMax });
   const b = g.bleedDocMm;
   const texto = l.elementos.find((e) => e.papel === 'texto');
   return {
@@ -101,6 +102,7 @@ const pecas = formatos.map((f: Format) => {
       nome: e.nome,
       caminho: e.caminho,
       z: e.z,
+      ab: e.ab,
       sx: r(e.sx * MM_PX),
       sy: r(e.sy * MM_PX),
       ox: r((e.ox + b) * MM_PX),

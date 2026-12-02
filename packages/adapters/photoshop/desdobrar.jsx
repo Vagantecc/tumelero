@@ -128,7 +128,7 @@ function peca(src, job, p) {
     if (grouped && i > 0) clip(dst, d);
     d.resize(e.sx * 100, e.sy * 100, AnchorPosition.TOPLEFT);
     var b = bnds(d);
-    var x = e.ox + (sb[0] - p.ab[0]) * e.sx, y = e.oy + (sb[1] - p.ab[1]) * e.sy;
+    var ab = e.ab || p.ab, x = e.ox + (sb[0] - ab[0]) * e.sx, y = e.oy + (sb[1] - ab[1]) * e.sy;
     d.translate(UnitValue(x - b[0], 'px'), UnitValue(y - b[1], 'px'));
     d.name = '@' + e.papel + ' ' + e.nome;
     if (p.ocultar) for (var o = 0; o < p.ocultar.length; o++) if (p.ocultar[o] == e.papel) d.visible = false;

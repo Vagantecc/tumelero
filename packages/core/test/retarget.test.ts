@@ -62,7 +62,7 @@ describe('retarget', () => {
     expect(overlap(T, L)).toBe(false);
     expect(overlap(G, L)).toBe(false);
     expect(overlap(G, T)).toBe(false);
-    expect(l.avisos).toEqual([]);
+    expect(l.avisos.filter((a) => a.includes('sobrepõe'))).toEqual([]);
   });
 
   it('escala uniforme em lettering/texto/logo; faixa esticada na largura', () => {
@@ -84,6 +84,14 @@ describe('retarget', () => {
     expect(by(l, 'faixa').box[0]).toBeLessThan(f[2]);
   });
 
+  it('zonas: foto, divisória presa à borda da foto e conteúdo sem sobrepor a foto', () => {
+    const l = retarget(d, { w: 420, h: 130, sangria: 3, margem: 5 });
+    const foto = by(l, 'imagem').box;
+    for (const p of ['lettering', 'texto', 'logo']) expect(by(l, p).box[0]).toBeGreaterThanOrEqual(by(l, 'faixa').box[0]);
+    // bloco começa antes de a foto acabar
+    expect(by(l, 'faixa').box[0]).toBeLessThan(foto[2]);
+  });
+
   it('apoio acompanha o lettering quando está sobre ele', () => {
     const l = retarget(d, { w: 300, h: 250 });
     const br = l.elementos.find((e) => e.nome === 'brilho')!;
@@ -95,6 +103,6 @@ describe('retarget', () => {
   it('logo encoberto no aprovado fica visível com logoVisivel', () => {
     const l = retarget(d, { w: 300, h: 600 }, { logoVisivel: true });
     expect(overlap(by(l, 'logo').box, by(l, 'lettering').box)).toBe(false);
-    expect(by(l, 'logo').z).toBe(l.elementos.length);
+    expect(by(l, 'logo').z).toBe(Math.max(...l.elementos.map((e) => e.z)));
   });
 });

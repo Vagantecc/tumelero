@@ -50,6 +50,8 @@ export interface Alvo {
 export interface Opcoes {
   /** o logo deve ficar visível mesmo se no aprovado estava encoberto (cliente, 01/12) */
   logoVisivel?: boolean;
+  /** fração máxima do eixo ocupada pela foto (campaign.yaml → regras_composicao.foto_largura) */
+  fotoMax?: number;
 }
 
 export interface Colocacao {
@@ -65,6 +67,8 @@ export interface Colocacao {
   /** caixa resultante, em unidades do alvo, origem no corte (negativo = sangria) */
   box: Box;
   z: number;
+  /** origem (px no PSD) da prancheta de onde o layer vem */
+  ab: [number, number];
 }
 
 export interface Layout {
@@ -157,6 +161,8 @@ function margemAprovado(p: DiretrizPrancheta): number {
 
 export function retarget(d: Diretriz, alvoIn: Alvo, op: Opcoes = {}): Layout {
   const p = escolherPrancheta(d, alvoIn.w, alvoIn.h);
+  const z = retargetZonas(d, p, alvoIn, op);
+  if (z) return z;
   const { w, h } = alvoIn;
   const W = p.w;
   const H = p.h;
@@ -177,7 +183,7 @@ export function retarget(d: Diretriz, alvoIn: Alvo, op: Opcoes = {}): Layout {
 
   const col: (Colocacao | null)[] = els.map(() => null);
   const base = (i: number, sx: number, sy: number, ox: number, oy: number): Colocacao => {
-    const c = { i, papel: els[i]!.papel, nome: els[i]!.nome, caminho: els[i]!.caminho, sx, sy, ox, oy, box: [0, 0, 0, 0] as Box, z: i };
+    const c = { i, papel: els[i]!.papel, nome: els[i]!.nome, caminho: els[i]!.caminho, sx, sy, ox, oy, box: [0, 0, 0, 0] as Box, z: i, ab: [p.bbox_psd[0], p.bbox_psd[1]] as [number, number] };
     c.box = caixa(c, px[i]!);
     return c;
   };
@@ -274,4 +280,214 @@ export function retarget(d: Diretriz, alvoIn: Alvo, op: Opcoes = {}): Layout {
     out.forEach((c) => c.papel === 'logo' && (c.z = top));
   }
   return { prancheta: p.nome, indice: p.indice, origem: { w: W, h: H, bbox_psd: p.bbox_psd }, alvo, k, elementos: out, avisos };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pranchetas divididas (foto num lado, divisória, bloco azul + conteúdo no outro): vertical e
+// ultra-horizontal do KV. Layout por zonas:
+//  - zona da foto: comprimento que preserva a proporção da área de foto do aprovado (limitado à
+//    fração do aprovado e a fotoMax); foto em cover, centralizada;
+//  - divisória (onda/barra) e bloco: presos à borda interna da foto, escala do eixo cruzado;
+//  - zona de conteúdo: lettering/texto/logo em grupos rígidos (lockups do aprovado), com o arranjo
+//    da prancheta cujo conteúdo tem proporção mais parecida com a zona; espaço distribuído.
+
+type Eixo = 0 | 1;
+const lo = (b: Box, a: Eixo) => b[a];
+const hi = (b: Box, a: Eixo) => b[a + 2]!;
+const CONTEUDO: Papel[] = ['lettering', 'texto', 'logo'];
+
+function pxBox(p: DiretrizPrancheta, e: DiretrizElemento): Box {
+  return [e.bbox[0] * p.w, e.bbox[1] * p.h, e.bbox[2] * p.w, e.bbox[3] * p.h];
+}
+const uniao = (bs: Box[]): Box => [
+  Math.min(...bs.map((b) => b[0])),
+  Math.min(...bs.map((b) => b[1])),
+  Math.max(...bs.map((b) => b[2])),
+  Math.max(...bs.map((b) => b[3])),
+];
+
+/** Conteúdo de uma prancheta: elementos + caixas (logo encoberto realocado abaixo do texto). */
+function conteudo(p: DiretrizPrancheta, op: Opcoes) {
+  const idx = p.elementos.map((e, i) => i).filter((i) => CONTEUDO.includes(p.elementos[i]!.papel));
+  const let_ = p.elementos.findIndex((e) => e.papel === 'lettering');
+  // apoios que acompanham o lettering (brilho) entram no grupo dele
+  p.elementos.forEach((e, i) => {
+    if (e.papel !== 'apoio' || let_ < 0) return;
+    const b = pxBox(p, e);
+    if (e.acompanha === let_ || (area(b) && inter(b, pxBox(p, p.elementos[let_]!)) / area(b) >= 0.5)) idx.push(i);
+  });
+  const caixas = new Map<number, Box>(idx.map((i) => [i, pxBox(p, p.elementos[i]!)]));
+  const logo = idx.find((i) => p.elementos[i]!.papel === 'logo');
+  const texto = idx.find((i) => p.elementos[i]!.papel === 'texto');
+  if (op.logoVisivel && logo != null && let_ >= 0 && texto != null && inter(caixas.get(logo)!, caixas.get(let_)!) > 0) {
+    const L = caixas.get(logo)!, T = caixas.get(texto)!;
+    const lw = L[2] - L[0], lh = L[3] - L[1], cx = (T[0] + T[2]) / 2, y = T[3] + 0.8 * lh;
+    caixas.set(logo, [cx - lw / 2, y, cx + lw / 2, y + lh]);
+  }
+  return { p, idx, caixas, bbox: uniao([...caixas.values()]) };
+}
+
+/** Grupos rígidos ao longo do eixo: elementos que se sobrepõem nesse eixo andam juntos. */
+function grupos(c: ReturnType<typeof conteudo>, a: Eixo): number[][] {
+  const ord = [...c.idx].sort((x, y) => lo(c.caixas.get(x)!, a) - lo(c.caixas.get(y)!, a));
+  const gs: { fim: number; m: number[] }[] = [];
+  for (const i of ord) {
+    const b = c.caixas.get(i)!;
+    const g = gs[gs.length - 1];
+    if (g && lo(b, a) < g.fim) {
+      g.m.push(i);
+      g.fim = Math.max(g.fim, hi(b, a));
+    } else gs.push({ fim: hi(b, a), m: [i] });
+  }
+  return gs.map((g) => g.m);
+}
+
+function retargetZonas(d: Diretriz, p: DiretrizPrancheta, alvoIn: Alvo, op: Opcoes): Layout | null {
+  const imgI = p.elementos.findIndex((e) => e.papel === 'imagem');
+  if (imgI < 0) return null;
+  const img = pxBox(p, p.elementos[imgI]!);
+  const S: [number, number] = [p.w, p.h];
+  const cobre = (b: Box, a: Eixo) => lo(b, a) <= EPS * S[a] && hi(b, a) >= (1 - EPS) * S[a];
+  // eixo da divisão: a foto cobre o eixo cruzado inteiro e só parte deste
+  const A: Eixo | null = cobre(img, 1) && !cobre(img, 0) ? 0 : cobre(img, 0) && !cobre(img, 1) ? 1 : null;
+  if (A == null) return null;
+  const C = (1 - A) as Eixo;
+  const { w, h } = alvoIn;
+  const T: [number, number] = [w, h];
+  const b = alvoIn.sangria ?? 0;
+  const k = Math.min(w / p.w, h / p.h);
+  const m = alvoIn.margem ?? margemAprovado(p) * k;
+  const fotoNoFim = hi(img, A) >= (1 - EPS) * S[A];
+  const ep = fotoNoFim ? lo(img, A) : hi(img, A); // borda interna da foto (px)
+  const Plen = fotoNoFim ? S[A] - ep : ep;
+  let Lp = Math.min((Plen * T[C]) / S[C], (Plen / S[A]) * T[A]);
+  if (op.fotoMax) Lp = Math.min(Lp, op.fotoMax * T[A]);
+  const epT = fotoNoFim ? T[A] - Lp : Lp;
+  const sc = (T[C] + 2 * b) / S[C]; // escala do eixo cruzado (divisória, bloco)
+  const avisos: string[] = [];
+  const out: Colocacao[] = [];
+  const ab = (q: DiretrizPrancheta): [number, number] => [q.bbox_psd[0], q.bbox_psd[1]];
+  const put = (q: DiretrizPrancheta, i: number, sA: number, oA: number, sC: number, oC: number, z: number) => {
+    const e = q.elementos[i]!;
+    const [sx, sy, ox, oy] = A === 0 ? [sA, sC, oA, oC] : [sC, sA, oC, oA];
+    const c: Colocacao = { i, papel: e.papel, nome: e.nome, caminho: e.caminho, sx, sy, ox, oy, box: [0, 0, 0, 0], z, ab: ab(q) };
+    c.box = caixa(c, pxBox(q, e));
+    out.push(c);
+    return c;
+  };
+  const cruzCentro = (s: number) => T[C] / 2 - (S[C] / 2) * s;
+  const preso = (s: number) => epT - ep * s; // oA que leva ep → epT
+
+  // foto: cover da zona (com sangria nos lados externos), centralizada
+  const zA: [number, number] = fotoNoFim ? [epT, T[A] + b] : [-b, epT];
+  const rA: [number, number] = fotoNoFim ? [ep, S[A]] : [0, ep];
+  const sp = Math.max((zA[1] - zA[0]) / (rA[1] - rA[0]), (T[C] + 2 * b) / S[C]);
+  const fotoOA = (zA[0] + zA[1]) / 2 - ((rA[0] + rA[1]) / 2) * sp;
+  const fotoCol = put(p, imgI, sp, fotoOA, sp, cruzCentro(sp), imgI);
+
+  const cont0 = conteudo(p, op);
+  let fimDiv = epT; // borda da divisória do lado do conteúdo (alvo)
+  const doConteudo = (bx: Box) => (fotoNoFim ? lo(bx, A) <= 0 + EPS * S[A] : hi(bx, A) >= (1 - EPS) * S[A]);
+  let bloco: Colocacao | null = null;
+  const segue = (q: Colocacao, i: number) => {
+    const c = put(p, i, 1, 0, 1, 0, i);
+    Object.assign(c, { sx: q.sx, sy: q.sy, ox: q.ox, oy: q.oy });
+    c.box = caixa(c, pxBox(p, p.elementos[i]!));
+  };
+  const apoios: number[] = [];
+  p.elementos.forEach((e, i) => {
+    if (i === imgI || cont0.idx.includes(i)) return; // conteúdo (e brilho do lettering) vai por grupos
+    const bx = pxBox(p, e);
+    if (e.papel === 'apoio' && e.acompanha != null) return void apoios.push(i);
+    if (e.papel === 'fundo') {
+      const s = Math.max((w + 2 * b) / p.w, (h + 2 * b) / p.h);
+      put(p, i, s, T[A] / 2 - (S[A] / 2) * s, s, cruzCentro(s), i);
+      return;
+    }
+    const atravessa = lo(bx, A) < ep && hi(bx, A) > ep && cobre(bx, C);
+    if (e.papel === 'faixa' && atravessa && doConteudo(bx)) {
+      // bloco: borda presa à foto, estica até a sangria do lado do conteúdo
+      const borda = fotoNoFim ? hi(bx, A) : lo(bx, A);
+      const alvoBorda = epT + (borda - ep) * sc;
+      const far = fotoNoFim ? -b : T[A] + b;
+      // a parte do bloco visível no aprovado (da borda até o fim da prancheta) tem de cobrir a peça:
+      // além dela, o retângulo rotacionado desce e descobriria o canto
+      const visivel = fotoNoFim ? borda : S[A] - borda;
+      const sA = Math.max(sc, (Math.abs(far - alvoBorda) / visivel) * 1.02);
+      const sC = Math.max(sc, sA); // retângulo rotacionado: não descobrir cantos
+      bloco = put(p, i, sA, alvoBorda - borda * sA, sC, cruzCentro(sC), i);
+      return;
+    }
+    if (atravessa || e.papel === 'faixa' || e.papel === 'apoio') {
+      // divisória (onda / barra ondulada): uniforme, presa à borda da foto
+      const c = put(p, i, sc, preso(sc), sc, cruzCentro(sc), i);
+      if (atravessa) fimDiv = fotoNoFim ? Math.min(fimDiv, lo(c.box, A)) : Math.max(fimDiv, hi(c.box, A));
+    }
+  });
+  // apoios: os que acompanham o fundo vivem recortados dentro do bloco (vinheta) → seguem o bloco;
+  // os demais seguem o elemento que acompanham (a barra ondulada segue a foto)
+  for (const i of apoios) {
+    const e = p.elementos[i]!;
+    const alvoEl = p.elementos[e.acompanha!]!;
+    const alvo = alvoEl.papel === 'fundo' && bloco ? bloco : out.find((o) => o.i === e.acompanha && o.ab[0] === p.bbox_psd[0]);
+    const bx = pxBox(p, e);
+    const atravessa = lo(bx, A) < ep && hi(bx, A) > ep && cobre(bx, C);
+    if (alvoEl.papel === 'imagem' && atravessa) {
+      put(p, i, sc, preso(sc), sc, cruzCentro(sc), i); // divisória presa à borda da foto
+    } else if (alvo) segue(alvo, i);
+  }
+  out.sort((x, y) => x.z - y.z);
+  // apoios que acompanham a foto (ex.: vinheta) depois da foto existir
+  void fotoCol;
+
+  // zona de conteúdo: do lado oposto da foto até o limite do conteúdo no aprovado, mapeado pela divisória
+  const limiteSrc = fotoNoFim ? hi(cont0.bbox, A) : lo(cont0.bbox, A);
+  let limite = epT + (limiteSrc - ep) * sc;
+  limite = fotoNoFim ? Math.min(limite, T[A] - m) : Math.max(limite, m);
+  const Z: Box = A === 0 ? [limite, m, T[0] - m, T[1] - m] : [m, m, T[0] - m, limite];
+  if (!fotoNoFim && A === 1) Z[1] = limite;
+  if (fotoNoFim && A === 0) [Z[0], Z[2]] = [m, limite];
+  const zw = Z[2] - Z[0], zh = Z[3] - Z[1];
+  if (zw <= 0 || zh <= 0) return null;
+
+  // arranjo: prancheta cujo conteúdo tem a proporção mais parecida com a zona
+  const opcoes = d.pranchetas.map((q) => conteudo(q, op)).filter((c) => c.idx.some((i) => c.p.elementos[i]!.papel === 'lettering'));
+  const asp = (bx: Box) => (bx[2] - bx[0]) / (bx[3] - bx[1]);
+  const cc = opcoes.reduce((x, y) => (Math.abs(Math.log(asp(y.bbox) / (zw / zh))) < Math.abs(Math.log(asp(x.bbox) / (zw / zh))) ? y : x));
+  const ga: Eixo = asp(cc.bbox) >= 1 ? 0 : 1;
+  const gs = grupos(cc, ga);
+  const gb = gs.map((g) => uniao(g.map((i) => cc.caixas.get(i)!)));
+  const cw = cc.bbox[2] - cc.bbox[0], ch = cc.bbox[3] - cc.bbox[1];
+  // escala: cabe na zona; o espaço que sobra no eixo dos grupos vira respiro distribuído
+  const s = Math.min(zw / cw, zh / ch);
+  const zlen = ga === 0 ? zw : zh;
+  const soma = gb.reduce((t, x) => t + (hi(x, ga) - lo(x, ga)) * s, 0);
+  const internos = gb.slice(1).reduce((t, x, j) => t + Math.max(0, lo(x, ga) - hi(gb[j]!, ga)) * s, 0);
+  const folga = Math.max(0, zlen - soma - internos);
+  const gap = folga / (gs.length + 1);
+  let cur = (ga === 0 ? Z[0] : Z[1]) + gap;
+  const zc0 = ga === 0 ? Z[1] : Z[0], zc1 = ga === 0 ? Z[3] : Z[2];
+  const ga2 = (1 - ga) as Eixo;
+  gs.forEach((g, j) => {
+    const B = gb[j]!;
+    if (j > 0) cur += Math.max(0, lo(B, ga) - hi(gb[j - 1]!, ga)) * s;
+    const oG = cur - lo(B, ga) * s;
+    const oX = (zc0 + zc1) / 2 - ((lo(B, ga2) + hi(B, ga2)) / 2) * s;
+    for (const i of g) {
+      const e = cc.p.elementos[i]!;
+      const real = pxBox(cc.p, e);
+      const virt = cc.caixas.get(i)!; // caixa (eventualmente realocada) no espaço da prancheta
+      const [dx, dy] = [virt[0] - real[0], virt[1] - real[1]];
+      const [sx, sy] = [s, s];
+      const ox = (ga === 0 ? oG : oX) + dx * s;
+      const oy = (ga === 0 ? oX : oG) + dy * s;
+      const c: Colocacao = { i, papel: e.papel, nome: e.nome, caminho: e.caminho, sx, sy, ox, oy, box: [0, 0, 0, 0], z: 1000 + i, ab: ab(cc.p) };
+      c.box = caixa(c, real);
+      if (e.papel === 'logo' && op.logoVisivel) c.z = 2000;
+      out.push(c);
+    }
+    cur += (hi(B, ga) - lo(B, ga)) * s + gap;
+  });
+  if (cc.p !== p) avisos.push(`arranjo do conteúdo vindo da prancheta ${cc.p.nome}`);
+  return { prancheta: p.nome, indice: p.indice, origem: { w: p.w, h: p.h, bbox_psd: p.bbox_psd }, alvo: { w, h, sangria: b, margem: m }, k, elementos: out, avisos };
 }
